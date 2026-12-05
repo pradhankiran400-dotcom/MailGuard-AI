@@ -37,8 +37,10 @@ export default function App() {
   const [analyzingId, setAnalyzingId] = useState(null);
   const [analysisError, setAnalysisError] = useState(null);
   const [testModalOpen, setTestModalOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const stopSyncRef = useRef(false);
+  const inspectorRef = useRef(null);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -208,6 +210,12 @@ export default function App() {
     setSelectedEmailId(email.id);
     setAnalysisError(null);
 
+    if (window.innerWidth <= 960 && inspectorRef.current) {
+      setTimeout(() => {
+        inspectorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 60);
+    }
+
     if (!forceRefresh && analysisCache[email.id]) {
       return;
     }
@@ -336,75 +344,146 @@ export default function App() {
     ACTIVITY: "Users & Activity",
   };
 
+  const navItems = [
+    { id: "ALL", label: "All Emails", count: stats.total, tone: "tone-blue", dot: "dot-blue" },
+    { id: "SPAM", label: "Spam", count: stats.spam, tone: "tone-red", dot: "dot-red" },
+    { id: "HAM", label: "Non-Spam", count: stats.ham, tone: "tone-green", dot: "dot-green" },
+    { id: "SUSPICIOUS", label: "Suspicious Links", count: stats.suspicious, tone: "tone-yellow", dot: "dot-yellow" },
+  ];
+
+  function selectSection(id) {
+    setActiveSection(id);
+    setMobileMenuOpen(false);
+  }
+
   return (
     <div className="layout">
-      {/* Clean Left Sidebar */}
-      <aside className="sidebar">
+      {/* Mobile Top App Bar (visible on phone/tablet) */}
+      <div className="mobile-header">
+        <div className="mobile-header-left">
+          <button
+            type="button"
+            className="hamburger-btn"
+            aria-label="Open navigation menu"
+            onClick={() => setMobileMenuOpen(true)}
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+              <path d="M3 6H21M3 12H21M3 18H21" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+            </svg>
+          </button>
+          <span className="mobile-title">MailGuard · {sectionLabels[activeSection]}</span>
+        </div>
+        <button
+          type="button"
+          className="btn btn-secondary"
+          onClick={() => setTestModalOpen(true)}
+        >
+          Test Email
+        </button>
+      </div>
+
+      {/* Mobile Slide-Over Backdrop */}
+      <div
+        className={`sidebar-backdrop ${mobileMenuOpen ? "sidebar-backdrop-open" : ""}`}
+        onClick={() => setMobileMenuOpen(false)}
+      />
+
+      {/* Left Sidebar (Desktop sticky + Mobile Slidebar Drawer) */}
+      <aside className={`sidebar ${mobileMenuOpen ? "sidebar-open" : ""}`}>
         <div className="sidebar-top">
-          <div className="brand">
-            <div className="brand-crest" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-                <path
-                  d="M12 2L4 5.5V11.5C4 16.8 7.4 21.6 12 23C16.6 21.6 20 16.8 20 11.5V5.5L12 2Z"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                />
-                <path
-                  d="M9 12.2L11 14.2L15.2 10"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
+          <div className="sidebar-stripe-wrap">
+            <div className="google-stripe" />
+          </div>
+
+          <div className="sidebar-brand-row">
+            <div className="brand">
+              <div className="brand-crest" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+                  <path d="M12 2L4 5.5V11.5H12V2Z" fill="#EA4335" />
+                  <path d="M12 2L20 5.5V11.5H12V2Z" fill="#4285F4" />
+                  <path d="M4 11.5C4 16.8 7.4 21.6 12 23V11.5H4Z" fill="#FBBC05" />
+                  <path d="M20 11.5C20 16.8 16.6 21.6 12 23V11.5H20Z" fill="#34A853" />
+                  <path
+                    d="M9 12.2L11 14.2L15.2 10"
+                    stroke="#FFFFFF"
+                    strokeWidth="2.2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </div>
+              <div>
+                <h1>MailGuard</h1>
+                <p className="brand-sub">Email Security</p>
+              </div>
             </div>
-            <div>
-              <h1>MailGuard</h1>
-              <p className="brand-sub">Gmail Security</p>
-            </div>
+            <button
+              type="button"
+              className="sidebar-close-btn"
+              aria-label="Close menu"
+              onClick={() => setMobileMenuOpen(false)}
+            >
+              ✕
+            </button>
           </div>
 
           <nav className="sidebar-nav" aria-label="Mailbox Sections">
             <span className="nav-section-label">Mailbox</span>
-            {[
-              { id: "ALL", label: "All Emails", count: stats.total },
-              { id: "SPAM", label: "Spam", count: stats.spam },
-              { id: "HAM", label: "Non-Spam", count: stats.ham },
-              { id: "SUSPICIOUS", label: "Suspicious Links", count: stats.suspicious },
-            ].map((item) => (
+            {navItems.map((item) => (
               <button
                 key={item.id}
-                className={`sidebar-item ${activeSection === item.id ? "sidebar-item-active" : ""}`}
-                onClick={() => setActiveSection(item.id)}
+                className={`sidebar-item ${item.tone} ${
+                  activeSection === item.id ? "sidebar-item-active" : ""
+                }`}
+                onClick={() => selectSection(item.id)}
               >
-                <span>{item.label}</span>
+                <span className="sidebar-item-label">
+                  <span className={`nav-dot ${item.dot}`} />
+                  {item.label}
+                </span>
                 <span className="sidebar-count">{item.count}</span>
               </button>
             ))}
 
             <span className="nav-section-label">Insights</span>
             <button
-              className={`sidebar-item ${activeSection === "HISTORY" ? "sidebar-item-active" : ""}`}
-              onClick={() => setActiveSection("HISTORY")}
+              className={`sidebar-item ${
+                activeSection === "HISTORY" ? "sidebar-item-active" : ""
+              }`}
+              onClick={() => selectSection("HISTORY")}
             >
-              <span>Sender History</span>
+              <span className="sidebar-item-label">
+                <span className="nav-dot dot-dark" />
+                Sender History
+              </span>
             </button>
             <button
-              className={`sidebar-item ${activeSection === "ACTIVITY" ? "sidebar-item-active" : ""}`}
-              onClick={() => setActiveSection("ACTIVITY")}
+              className={`sidebar-item ${
+                activeSection === "ACTIVITY" ? "sidebar-item-active" : ""
+              }`}
+              onClick={() => selectSection("ACTIVITY")}
             >
-              <span>Users &amp; Activity</span>
+              <span className="sidebar-item-label">
+                <span className="nav-dot dot-dark" />
+                Users &amp; Activity
+              </span>
             </button>
           </nav>
         </div>
 
         <div className="sidebar-bottom">
           {!auth.gmail_connected && (
-            <a className="btn btn-primary" href={getLoginUrl()}>
+            <a className="btn btn-google" href={getLoginUrl()}>
               Connect Gmail
             </a>
           )}
-          <button className="btn btn-secondary" onClick={() => setTestModalOpen(true)}>
+          <button
+            className="btn btn-secondary"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              setTestModalOpen(true);
+            }}
+          >
             Test Any Email
           </button>
           <div className="user-chip">
@@ -578,7 +657,7 @@ export default function App() {
               )}
             </aside>
 
-            <section className="inspector-pane">
+            <section className="inspector-pane" ref={inspectorRef}>
               <EmailInspector
                 email={selectedEmail}
                 analysisResult={selectedEmail ? analysisCache[selectedEmail.id] : null}
