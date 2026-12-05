@@ -21,16 +21,27 @@ os.environ.setdefault("OAUTHLIB_RELAX_TOKEN_SCOPE", "1")
 
 
 def create_oauth_flow(state=None, code_verifier=None):
-    client_secret_json = os.getenv("GOOGLE_CLIENT_SECRET_JSON")
+    client_secret_json = (os.getenv("GOOGLE_CLIENT_SECRET_JSON") or "").strip()
     if client_secret_json:
+        try:
+            client_config = json.loads(client_secret_json)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(
+                f"Invalid GOOGLE_CLIENT_SECRET_JSON format: {exc}"
+            ) from exc
         flow = Flow.from_client_config(
-            json.loads(client_secret_json),
+            client_config,
             scopes=SCOPES,
             state=state,
             code_verifier=code_verifier,
             autogenerate_code_verifier=(code_verifier is None),
         )
     else:
+        if not os.path.exists(CLIENT_SECRET_FILE):
+            raise RuntimeError(
+                "Google OAuth credentials are not configured on the server. "
+                "Set GOOGLE_CLIENT_SECRET_JSON in Render Environment Variables."
+            )
         flow = Flow.from_client_secrets_file(
             CLIENT_SECRET_FILE,
             scopes=SCOPES,

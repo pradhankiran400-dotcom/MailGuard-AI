@@ -63,18 +63,28 @@ def _attach_spam_assessment(email: dict) -> dict:
 # Start Google OAuth login
 @router.get("/auth/login")
 def login(request: Request):
-    flow = create_oauth_flow()
+    try:
+        flow = create_oauth_flow()
 
-    authorization_url, state = flow.authorization_url(
-        access_type="offline",
-        include_granted_scopes="true",
-        prompt="consent",
-    )
+        authorization_url, state = flow.authorization_url(
+            access_type="offline",
+            include_granted_scopes="true",
+            prompt="consent",
+        )
 
-    request.session["oauth_state"] = state
-    request.session["oauth_code_verifier"] = flow.code_verifier
+        request.session["oauth_state"] = state
+        request.session["oauth_code_verifier"] = flow.code_verifier
 
-    return RedirectResponse(authorization_url)
+        return RedirectResponse(authorization_url)
+    except Exception as error:
+        log_activity(
+            event_type="LOGIN_FAILED",
+            status="ERROR",
+            summary="Failed to start Google OAuth login",
+            details=str(error),
+        )
+        params = urlencode({"auth": "error", "message": str(error)})
+        return RedirectResponse(f"{FRONTEND_URL.rstrip('/')}/?{params}")
 
 
 # Handle Google OAuth callback
