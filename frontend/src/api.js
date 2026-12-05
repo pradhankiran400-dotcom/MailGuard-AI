@@ -1,15 +1,44 @@
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
+const TOKEN_KEY = "mailguard_token";
+
+export function getAuthToken() {
+  try {
+    return localStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setAuthToken(token) {
+  try {
+    if (token) {
+      localStorage.setItem(TOKEN_KEY, token);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearAuthToken() {
+  try {
+    localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export function getLoginUrl() {
   return `${API_BASE}/auth/login`;
 }
 
 async function requestJson(path, options = {}) {
+  const token = getAuthToken();
   const response = await fetch(`${API_BASE}${path}`, {
     credentials: "include",
     ...options,
     headers: {
       "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(options.headers || {}),
     },
   });
@@ -46,8 +75,12 @@ export function registerWithPassword(email, password) {
   });
 }
 
-export function logoutGmail() {
-  return requestJson("/auth/logout", { method: "POST" });
+export async function logoutGmail() {
+  try {
+    return await requestJson("/auth/logout", { method: "POST" });
+  } finally {
+    clearAuthToken();
+  }
 }
 
 export function fetchEmailsPage({

@@ -2,10 +2,12 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   analyzeEmail,
   checkHealth,
+  clearAuthToken,
   fetchEmailsPage,
   getAuthStatus,
   getLoginUrl,
   logoutGmail,
+  setAuthToken,
 } from "./api.js";
 import ActivityLog from "./components/ActivityLog.jsx";
 import EmailInspector from "./components/EmailInspector.jsx";
@@ -38,11 +40,39 @@ export default function App() {
   const [analysisError, setAnalysisError] = useState(null);
   const [testModalOpen, setTestModalOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [theme, setTheme] = useState(() => {
+    try {
+      return localStorage.getItem("mailguard_theme") || "dark";
+    } catch {
+      return "dark";
+    }
+  });
 
   const stopSyncRef = useRef(false);
   const inspectorRef = useRef(null);
 
   useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    try {
+      localStorage.setItem("mailguard_theme", theme);
+    } catch {
+      // ignore
+    }
+  }, [theme]);
+
+  function toggleTheme() {
+    setTheme((prev) => (prev === "dark" ? "light" : "dark"));
+  }
+
+  useEffect(() => {
+    const hash = window.location.hash || "";
+    if (hash.startsWith("#token=")) {
+      const tokenValue = decodeURIComponent(hash.slice("#token=".length));
+      if (tokenValue) {
+        setAuthToken(tokenValue);
+      }
+    }
+
     const params = new URLSearchParams(window.location.search);
     const authParam = params.get("auth");
     const msgParam = params.get("message");
@@ -55,6 +85,8 @@ export default function App() {
         text: `Gmail sign-in failed: ${msgParam || "Unknown error"}`,
       });
       window.history.replaceState({}, "", window.location.pathname);
+    } else if (hash.startsWith("#token=")) {
+      window.history.replaceState({}, "", window.location.pathname + window.location.search);
     }
 
     initStatus();
@@ -244,6 +276,7 @@ export default function App() {
   async function handleLogout() {
     try {
       await logoutGmail();
+      clearAuthToken();
       setAuth({ authenticated: false, profile: null });
       setEmails([]);
       setNextPageToken(null);
@@ -321,7 +354,12 @@ export default function App() {
         authBanner={authBanner}
         onDismissBanner={() => setAuthBanner(null)}
         onRetryConnection={initStatus}
+        theme={theme}
+        onToggleTheme={toggleTheme}
         onPasswordSuccess={(data) => {
+          if (data.auth_token) {
+            setAuthToken(data.auth_token);
+          }
           setAuth(data);
           setAuthBanner({
             type: "success",
@@ -485,6 +523,13 @@ export default function App() {
             }}
           >
             Test Any Email
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={toggleTheme}
+          >
+            {theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
           </button>
           <div className="user-chip">
             <span className="user-chip-label">

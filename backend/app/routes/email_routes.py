@@ -2,8 +2,9 @@ from urllib.parse import urlencode
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
+from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
-from app.config import FRONTEND_URL
+from app.config import FRONTEND_URL, SESSION_SECRET
 from app.gmail.fetcher import (
     GmailRateLimitError,
     fetch_all_emails,
@@ -31,6 +32,34 @@ from app.services.activity_db import (
 from app.services.llm_services import analyze_email, build_fallback_analysis
 
 router = APIRouter()
+
+_TOKEN_SERIALIZER = URLSafeTimedSerializer(SESSION_SECRET, salt="mailguard-auth-v1")
+_TOKEN_MAX_AGE = 60 * 60 * 24 * 7  # 7 days
+
+
+def _create_auth_token(gmail_email: str | None = None, local_email: str | None = None) -> str:
+    return _TOKEN_SERIALIZER.dumps({
+        "gmail_user_email": gmail_email,
+        "local_user_email": local_email,
+    })
+
+
+def _get_auth_context(request: Request) -> tuple[str | None, str | None]:
+    """Read session identity from Bearer token first, then cookie session."""
+    auth_header = request.headers.get("Authorization", "")
+    if auth_header.lower().startswith("bearer "):
+        raw_token = auth_header[7:].strip()
+        if raw_token:
+            try:
+                data = _TOKEN_SERIALIZER.loads(raw_token, max_age=_TOKEN_MAX_AGE)
+                return data.get("gmail_user_email"), data.get("local_user_email")
+            except (BadSignature, SignatureExpired):
+                pass
+
+    return (
+        request.session.get("gmail_user_email"),
+        request.session.get("local_user_email"),
+    )
 
 
 def _get_current_user_email(credentials) -> str | None:
@@ -113,9 +142,12 @@ def auth_callback(request: Request):
         record_user_login(user_email)
         save_credentials(flow.credentials, user_email)
 
+        local_email = request.session.get("local_user_email")
         request.session.pop("oauth_state", None)
         request.session.pop("oauth_code_verifier", None)
         request.session["gmail_user_email"] = user_email
+
+        auth_token = _create_auth_token(gmail_email=user_email, local_email=local_email)
 
         log_activity(
             event_type="LOGIN",
@@ -124,7 +156,7 @@ def auth_callback(request: Request):
             summary=f"User {user_email} signed in via Google OAuth2",
         )
 
-        return RedirectResponse(f"{FRONTEND_URL.rstrip('/')}/?auth=connected")
+        return RedirectResponse(f"{FRONTEND_URL.rstrip('/')}/?auth=connected#token={auth_token}")
     except Exception as error:
         log_activity(
             event_type="LOGIN_FAILED",
@@ -151,7 +183,9 @@ def password_login(payload: PasswordLoginRequest, request: Request):
         raise HTTPException(status_code=401, detail=str(error))
 
     email = result["email"]
+    gmail_email, _ = _get_auth_context(request)
     request.session["local_user_email"] = email
+    auth_token = _create_auth_token(gmail_email=gmail_email, local_email=email)
     log_activity(
         event_type="LOGIN",
         status="SUCCESS",
@@ -163,7 +197,8 @@ def password_login(payload: PasswordLoginRequest, request: Request):
     return {
         "authenticated": True,
         "auth_method": "password",
-        "gmail_connected": bool(get_credentials()),
+        "gmail_connected": bool(get_credentials(gmail_email)),
+        "auth_token": auth_token,
         "profile": {"email_address": email},
     }
 
@@ -183,7 +218,9 @@ def password_register(payload: PasswordLoginRequest, request: Request):
         raise HTTPException(status_code=400, detail=str(error))
 
     email = result["email"]
+    gmail_email, _ = _get_auth_context(request)
     request.session["local_user_email"] = email
+    auth_token = _create_auth_token(gmail_email=gmail_email, local_email=email)
     log_activity(
         event_type="LOGIN",
         status="SUCCESS",
@@ -195,15 +232,15 @@ def password_register(payload: PasswordLoginRequest, request: Request):
     return {
         "authenticated": True,
         "auth_method": "password",
-        "gmail_connected": bool(get_credentials(request.session.get("gmail_user_email"))),
+        "gmail_connected": bool(get_credentials(gmail_email)),
+        "auth_token": auth_token,
         "profile": {"email_address": email},
     }
 
 
 @router.get("/auth/status")
 def auth_status(request: Request):
-    gmail_email = request.session.get("gmail_user_email")
-    local_email = request.session.get("local_user_email")
+    gmail_email, local_email = _get_auth_context(request)
     credentials = get_credentials(gmail_email)
 
     if credentials:
@@ -245,8 +282,7 @@ def auth_status(request: Request):
 
 @router.post("/auth/logout")
 def logout(request: Request):
-    gmail_email = request.session.get("gmail_user_email")
-    local_email = request.session.get("local_user_email")
+    gmail_email, local_email = _get_auth_context(request)
     user_email = gmail_email or local_email
     request.session.clear()
     removed = disconnect_credentials(gmail_email)
@@ -280,7 +316,7 @@ def get_emails(
             detail="Limit must be between 1 and 100",
         )
 
-    gmail_email = request.session.get("gmail_user_email")
+    gmail_email, _ = _get_auth_context(request)
     credentials = get_credentials(gmail_email)
     if not credentials:
         raise HTTPException(
@@ -369,10 +405,8 @@ def get_emails(
 
 @router.post("/emails/analyze")
 def analyze_single_email(payload: AnalyzeEmailRequest, request: Request):
-    user_email = (
-        request.session.get("gmail_user_email")
-        or request.session.get("local_user_email")
-    )
+    gmail_email, local_email = _get_auth_context(request)
+    user_email = gmail_email or local_email
 
     email_dict = payload.model_dump()
     email_text = f"{payload.subject}\n{payload.body or payload.snippet}"

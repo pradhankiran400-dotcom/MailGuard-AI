@@ -32,6 +32,60 @@
   font-family: "Google Sans", Roboto, Arial, -apple-system, BlinkMacSystemFont, sans-serif;
 }
 
+[data-theme="dark"] {
+  --bg: #131314;
+  --surface: #1e1f20;
+  --surface-subtle: #282a2c;
+  --border: #3c4043;
+  --border-strong: #5f6368;
+  --text: #e3e3e3;
+  --text-secondary: #bdc1c6;
+  --muted: #9aa0a6;
+
+  --g-red: #f28b82;
+  --g-red-bg: rgba(234, 67, 53, 0.16);
+  --g-red-border: rgba(242, 139, 130, 0.4);
+  --g-yellow: #fdd663;
+  --g-yellow-text: #fdd663;
+  --g-yellow-bg: rgba(251, 188, 5, 0.15);
+  --g-yellow-border: rgba(253, 214, 99, 0.4);
+  --g-green: #81c995;
+  --g-green-text: #81c995;
+  --g-green-bg: rgba(52, 168, 83, 0.16);
+  --g-green-border: rgba(129, 201, 149, 0.4);
+  --g-blue: #8ab4f8;
+  --g-blue-text: #8ab4f8;
+  --g-blue-bg: rgba(66, 133, 244, 0.18);
+  --g-blue-border: rgba(138, 180, 248, 0.4);
+
+  --primary: #e3e3e3;
+  --primary-hover: #ffffff;
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.5);
+}
+
+[data-theme="dark"] .btn-primary {
+  color: #131314;
+}
+
+[data-theme="dark"] .card-header {
+  background: #242628;
+}
+
+[data-theme="dark"] .url-chip {
+  background: #131314;
+}
+
+[data-theme="dark"] .sidebar-item-active .sidebar-count {
+  background: rgba(0, 0, 0, 0.3);
+}
+
+.login-theme-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: -8px;
+}
+
 * {
   box-sizing: border-box;
 }

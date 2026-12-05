@@ -47,6 +47,8 @@ export default function LoginPage({
   authBanner,
   onDismissBanner,
   onRetryConnection,
+  theme = "dark",
+  onToggleTheme,
   onPasswordSuccess,
 }) {
   const [mode, setMode] = useState("login"); // "login" | "register"
@@ -85,6 +87,13 @@ export default function LoginPage({
       <div className="login-card">
         <div className="google-stripe" />
         <div className="login-card-inner">
+          {onToggleTheme && (
+            <div className="login-theme-row">
+              <button type="button" className="btn btn-chip" onClick={onToggleTheme}>
+                {theme === "dark" ? "Light Mode" : "Dark Mode"}
+              </button>
+            </div>
+          )}
           <div className="login-brand">
             <div className="brand-crest" aria-hidden="true">
               <GoogleColorLogo size={26} />
