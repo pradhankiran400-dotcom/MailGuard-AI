@@ -1,0 +1,588 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  analyzeEmail,
+  checkHealth,
+  fetchEmailsPage,
+  getAuthStatus,
+  getLoginUrl,
+  logoutGmail,
+} from "./api.js";
+import ActivityLog from "./components/ActivityLog.jsx";
+import EmailInspector from "./components/EmailInspector.jsx";
+import LoginPage from "./components/LoginPage.jsx";
+import SenderHistory from "./components/SenderHistory.jsx";
+import TestEmailModal from "./components/TestEmailModal.jsx";
+
+export default function App() {
+  const [backendOnline, setBackendOnline] = useState(null);
+  const [authChecking, setAuthChecking] = useState(true);
+  const [auth, setAuth] = useState({ authenticated: false, profile: null });
+  const [authBanner, setAuthBanner] = useState(null);
+
+  const [emails, setEmails] = useState([]);
+  const [nextPageToken, setNextPageToken] = useState(null);
+  const [resultEstimate, setResultEstimate] = useState(0);
+  const [loadingEmails, setLoadingEmails] = useState(false);
+  const [syncingAll, setSyncingAll] = useState(false);
+  const [fetchError, setFetchError] = useState(null);
+
+  const [includeSpamTrash, setIncludeSpamTrash] = useState(false);
+  const [activeSection, setActiveSection] = useState("ALL"); // ALL | SPAM | HAM | SUSPICIOUS | HISTORY | ACTIVITY
+  const [localSearch, setLocalSearch] = useState("");
+  const [senderFilter, setSenderFilter] = useState("");
+  const [syncNotice, setSyncNotice] = useState(null);
+
+  const [selectedEmailId, setSelectedEmailId] = useState(null);
+  const [analysisCache, setAnalysisCache] = useState({});
+  const [analyzingId, setAnalyzingId] = useState(null);
+  const [analysisError, setAnalysisError] = useState(null);
+  const [testModalOpen, setTestModalOpen] = useState(false);
+
+  const stopSyncRef = useRef(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const authParam = params.get("auth");
+    const msgParam = params.get("message");
+    if (authParam === "connected") {
+      setAuthBanner({ type: "success", text: "Gmail connected successfully." });
+      window.history.replaceState({}, "", window.location.pathname);
+    } else if (authParam === "error") {
+      setAuthBanner({
+        type: "error",
+        text: `Gmail sign-in failed: ${msgParam || "Unknown error"}`,
+      });
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+
+    initStatus();
+  }, []);
+
+  async function initStatus() {
+    setAuthChecking(true);
+    try {
+      await checkHealth();
+      setBackendOnline(true);
+    } catch {
+      setBackendOnline(false);
+    }
+
+    try {
+      const status = await getAuthStatus();
+      setAuth(status);
+      if (status.authenticated && status.gmail_connected) {
+        loadFirstPage();
+      }
+    } catch {
+      setAuth({ authenticated: false, profile: null });
+    } finally {
+      setAuthChecking(false);
+    }
+  }
+
+  async function loadFirstPage() {
+    setLoadingEmails(true);
+    setFetchError(null);
+    try {
+      const data = await fetchEmailsPage({
+        limit: 25,
+        includeSpamTrash,
+      });
+      setEmails(data.emails || []);
+      setNextPageToken(data.next_page_token || null);
+      setResultEstimate(data.result_size_estimate || (data.emails || []).length);
+      if ((data.emails || []).length > 0) {
+        handleSelectEmail(data.emails[0]);
+      } else {
+        setSelectedEmailId(null);
+      }
+    } catch (err) {
+      setFetchError(err.message);
+    } finally {
+      setLoadingEmails(false);
+    }
+  }
+
+  async function loadNextPage() {
+    if (!nextPageToken || loadingEmails) return;
+    setLoadingEmails(true);
+    setFetchError(null);
+    try {
+      const data = await fetchEmailsPage({
+        limit: 25,
+        pageToken: nextPageToken,
+        includeSpamTrash,
+      });
+      setEmails((prev) => {
+        const seen = new Set(prev.map((e) => e.id));
+        const added = (data.emails || []).filter((e) => !seen.has(e.id));
+        return [...prev, ...added];
+      });
+      setNextPageToken(data.next_page_token || null);
+    } catch (err) {
+      setFetchError(err.message);
+    } finally {
+      setLoadingEmails(false);
+    }
+  }
+
+  async function handleFetchEveryMail(resumeFromToken = false) {
+    if (syncingAll) {
+      stopSyncRef.current = true;
+      return;
+    }
+
+    stopSyncRef.current = false;
+    setSyncingAll(true);
+    setFetchError(null);
+    setSyncNotice(null);
+
+    let token = resumeFromToken ? nextPageToken : null;
+    let firstBatch = !resumeFromToken;
+    const accumulated = resumeFromToken ? [...emails] : [];
+    const seenIds = new Set(accumulated.map((e) => e.id));
+
+    try {
+      while (!stopSyncRef.current) {
+        let data;
+        try {
+          data = await fetchEmailsPage({
+            limit: 25,
+            pageToken: token,
+            includeSpamTrash,
+          });
+        } catch (err) {
+          if (err.status === 429 && !stopSyncRef.current) {
+            setSyncNotice("Gmail rate limit reached — pausing 15s before resuming...");
+            await new Promise((r) => setTimeout(r, 15000));
+            setSyncNotice(null);
+            continue;
+          }
+          throw err;
+        }
+
+        for (const item of data.emails || []) {
+          if (!seenIds.has(item.id)) {
+            seenIds.add(item.id);
+            accumulated.push(item);
+          }
+        }
+
+        setEmails([...accumulated]);
+        setResultEstimate((prev) =>
+          Math.max(prev, data.result_size_estimate || accumulated.length)
+        );
+        setNextPageToken(data.next_page_token || null);
+
+        if (firstBatch && accumulated.length > 0) {
+          firstBatch = false;
+          handleSelectEmail(accumulated[0]);
+        }
+
+        token = data.next_page_token;
+        if (!token) break;
+
+        await new Promise((r) => setTimeout(r, 1200));
+      }
+    } catch (err) {
+      setFetchError(err.message);
+    } finally {
+      setSyncNotice(null);
+      setSyncingAll(false);
+    }
+  }
+
+  async function handleSelectEmail(email, forceRefresh = false) {
+    setSelectedEmailId(email.id);
+    setAnalysisError(null);
+
+    if (!forceRefresh && analysisCache[email.id]) {
+      return;
+    }
+
+    setAnalyzingId(email.id);
+    try {
+      const result = await analyzeEmail(email);
+      setAnalysisCache((prev) => ({
+        ...prev,
+        [email.id]: result,
+      }));
+    } catch (err) {
+      setAnalysisError(err.message);
+    } finally {
+      setAnalyzingId(null);
+    }
+  }
+
+  function handleAnalyzeCustomEmail(customEmail) {
+    setEmails((prev) => [customEmail, ...prev]);
+    setActiveSection("ALL");
+    setSenderFilter("");
+    handleSelectEmail(customEmail, true);
+  }
+
+  async function handleLogout() {
+    try {
+      await logoutGmail();
+      setAuth({ authenticated: false, profile: null });
+      setEmails([]);
+      setNextPageToken(null);
+      setSelectedEmailId(null);
+      setAnalysisCache({});
+      setSenderFilter("");
+      setActiveSection("ALL");
+      setAuthBanner({ type: "success", text: "Signed out." });
+    } catch (err) {
+      setFetchError(err.message);
+    }
+  }
+
+  const stats = useMemo(() => {
+    const total = emails.length;
+    const spam = emails.filter((e) => e.spam_prediction === "SPAM").length;
+    const ham = total - spam;
+    const suspicious = emails.filter((e) => e.security_check?.is_suspicious).length;
+    return { total, spam, ham, suspicious };
+  }, [emails]);
+
+  const filteredEmails = useMemo(() => {
+    return emails.filter((email) => {
+      if (activeSection === "SPAM" && email.spam_prediction !== "SPAM") return false;
+      if (activeSection === "HAM" && email.spam_prediction !== "HAM") return false;
+      if (activeSection === "SUSPICIOUS" && !email.security_check?.is_suspicious) return false;
+
+      if (senderFilter) {
+        const senderLower = (email.sender || "").toLowerCase();
+        if (!senderLower.includes(senderFilter.toLowerCase())) return false;
+      }
+
+      if (localSearch.trim()) {
+        const q = localSearch.toLowerCase();
+        const hay = `${email.subject || ""} ${email.sender || ""} ${email.snippet || ""}`.toLowerCase();
+        return hay.includes(q);
+      }
+      return true;
+    });
+  }, [emails, activeSection, senderFilter, localSearch]);
+
+  const selectedEmail = useMemo(
+    () => emails.find((e) => e.id === selectedEmailId) || null,
+    [emails, selectedEmailId]
+  );
+
+  function handleFilterBySender(senderEmail, targetSection = "ALL") {
+    setSenderFilter(senderEmail);
+    setActiveSection(targetSection);
+    const firstMatch = emails.find((e) => {
+      const matchesSender = (e.sender || "").toLowerCase().includes(senderEmail.toLowerCase());
+      if (!matchesSender) return false;
+      if (targetSection === "SPAM") return e.spam_prediction === "SPAM";
+      if (targetSection === "HAM") return e.spam_prediction === "HAM";
+      return true;
+    });
+    if (firstMatch) {
+      handleSelectEmail(firstMatch);
+    }
+  }
+
+  if (authChecking) {
+    return (
+      <div className="session-check-box">
+        <div className="spinner" />
+        <span>Checking session...</span>
+      </div>
+    );
+  }
+
+  if (!auth.authenticated) {
+    return (
+      <LoginPage
+        backendOnline={backendOnline}
+        authBanner={authBanner}
+        onDismissBanner={() => setAuthBanner(null)}
+        onPasswordSuccess={(data) => {
+          setAuth(data);
+          setAuthBanner({
+            type: "success",
+            text: `Signed in as ${data.profile?.email_address}.`,
+          });
+          if (data.gmail_connected) {
+            loadFirstPage();
+          }
+        }}
+      />
+    );
+  }
+
+  const sectionLabels = {
+    ALL: "All Emails",
+    SPAM: "Spam",
+    HAM: "Non-Spam",
+    SUSPICIOUS: "Suspicious Links",
+    HISTORY: "Sender History",
+    ACTIVITY: "Users & Activity",
+  };
+
+  return (
+    <div className="layout">
+      {/* Clean Left Sidebar */}
+      <aside className="sidebar">
+        <div className="sidebar-top">
+          <div className="brand">
+            <div className="brand-crest" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+                <path
+                  d="M12 2L4 5.5V11.5C4 16.8 7.4 21.6 12 23C16.6 21.6 20 16.8 20 11.5V5.5L12 2Z"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                />
+                <path
+                  d="M9 12.2L11 14.2L15.2 10"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </div>
+            <div>
+              <h1>MailGuard</h1>
+              <p className="brand-sub">Gmail Security</p>
+            </div>
+          </div>
+
+          <nav className="sidebar-nav" aria-label="Mailbox Sections">
+            <span className="nav-section-label">Mailbox</span>
+            {[
+              { id: "ALL", label: "All Emails", count: stats.total },
+              { id: "SPAM", label: "Spam", count: stats.spam },
+              { id: "HAM", label: "Non-Spam", count: stats.ham },
+              { id: "SUSPICIOUS", label: "Suspicious Links", count: stats.suspicious },
+            ].map((item) => (
+              <button
+                key={item.id}
+                className={`sidebar-item ${activeSection === item.id ? "sidebar-item-active" : ""}`}
+                onClick={() => setActiveSection(item.id)}
+              >
+                <span>{item.label}</span>
+                <span className="sidebar-count">{item.count}</span>
+              </button>
+            ))}
+
+            <span className="nav-section-label">Insights</span>
+            <button
+              className={`sidebar-item ${activeSection === "HISTORY" ? "sidebar-item-active" : ""}`}
+              onClick={() => setActiveSection("HISTORY")}
+            >
+              <span>Sender History</span>
+            </button>
+            <button
+              className={`sidebar-item ${activeSection === "ACTIVITY" ? "sidebar-item-active" : ""}`}
+              onClick={() => setActiveSection("ACTIVITY")}
+            >
+              <span>Users &amp; Activity</span>
+            </button>
+          </nav>
+        </div>
+
+        <div className="sidebar-bottom">
+          {!auth.gmail_connected && (
+            <a className="btn btn-primary" href={getLoginUrl()}>
+              Connect Gmail
+            </a>
+          )}
+          <button className="btn btn-secondary" onClick={() => setTestModalOpen(true)}>
+            Test Any Email
+          </button>
+          <div className="user-chip">
+            <span className="user-chip-label">
+              Signed in ({auth.auth_method === "gmail" ? "Gmail" : "Password"})
+            </span>
+            <span className="user-chip-email">
+              {auth.profile?.email_address || "Account"}
+            </span>
+          </div>
+          <button className="btn btn-ghost" onClick={handleLogout}>
+            Sign Out
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content */}
+      <div className="main-area">
+        <header className="topbar">
+          <div className="topbar-title">
+            <h2>{sectionLabels[activeSection]}</h2>
+            <div className="inline-stats">
+              <span>
+                {stats.total}
+                {resultEstimate > stats.total ? ` / ~${resultEstimate}` : ""} scanned
+              </span>
+              <span>·</span>
+              <span className="text-danger">{stats.spam} spam</span>
+              <span>·</span>
+              <span className="text-safe">{stats.ham} safe</span>
+            </div>
+          </div>
+
+          <div className="topbar-controls">
+            {activeSection !== "HISTORY" && activeSection !== "ACTIVITY" && (
+              <input
+                type="text"
+                className="input search-input"
+                placeholder="Search loaded emails..."
+                value={localSearch}
+                onChange={(e) => setLocalSearch(e.target.value)}
+              />
+            )}
+            <label className="checkbox-label">
+              <input
+                type="checkbox"
+                checked={includeSpamTrash}
+                onChange={(e) => setIncludeSpamTrash(e.target.checked)}
+              />
+              Include Spam/Trash
+            </label>
+            <button
+              className="btn btn-secondary"
+              onClick={loadFirstPage}
+              disabled={!auth.gmail_connected || loadingEmails || syncingAll}
+            >
+              {loadingEmails ? "Fetching..." : "Latest 25"}
+            </button>
+            <button
+              className={`btn ${syncingAll ? "btn-danger" : "btn-primary"}`}
+              onClick={() => handleFetchEveryMail(false)}
+              disabled={!auth.gmail_connected || loadingEmails}
+            >
+              {syncingAll ? `Stop (${emails.length})` : "Fetch All Emails"}
+            </button>
+            {nextPageToken && !syncingAll && (
+              <button
+                className="btn btn-secondary"
+                onClick={() => handleFetchEveryMail(true)}
+                disabled={loadingEmails}
+              >
+                Resume
+              </button>
+            )}
+          </div>
+        </header>
+
+        {authBanner && (
+          <div className={`banner ${authBanner.type === "error" ? "banner-err" : "banner-ok"}`}>
+            <span>{authBanner.text}</span>
+            <button className="btn-link" onClick={() => setAuthBanner(null)}>
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {senderFilter && activeSection !== "HISTORY" && activeSection !== "ACTIVITY" && (
+          <div className="banner banner-info">
+            <span>
+              Filtered by sender: <strong>{senderFilter}</strong>
+            </span>
+            <button className="btn-link" onClick={() => setSenderFilter("")}>
+              Clear
+            </button>
+          </div>
+        )}
+
+        {syncNotice && (
+          <div className="banner banner-info">
+            <span>{syncNotice}</span>
+          </div>
+        )}
+
+        {fetchError && (
+          <div className="banner banner-err">
+            <span>{fetchError}</span>
+          </div>
+        )}
+
+        {activeSection === "ACTIVITY" ? (
+          <ActivityLog />
+        ) : activeSection === "HISTORY" ? (
+          <SenderHistory emails={emails} onFilterBySender={handleFilterBySender} />
+        ) : (
+          <main className="workspace">
+            <aside className="email-list-pane">
+              {filteredEmails.length === 0 ? (
+                <div className="empty-list">
+                  <h4>No emails here</h4>
+                  {!auth.gmail_connected ? (
+                    <p>
+                      Connect Gmail to sync your inbox, or click <strong>Test Any Email</strong>{" "}
+                      to analyze a message right away.
+                    </p>
+                  ) : (
+                    <p>Click Latest 25 or Fetch All Emails to load your messages.</p>
+                  )}
+                </div>
+              ) : (
+                <>
+                  {filteredEmails.map((email) => {
+                    const isSelected = email.id === selectedEmailId;
+                    const pct = email.spam_percentage ?? 0;
+                    const isSpam = email.spam_prediction === "SPAM";
+                    return (
+                      <button
+                        key={email.id}
+                        className={`email-row ${isSelected ? "email-row-selected" : ""}`}
+                        onClick={() => handleSelectEmail(email)}
+                      >
+                        <div className="email-row-top">
+                          <span className="email-sender">{email.sender || "Unknown Sender"}</span>
+                          <span className={`badge ${isSpam ? "badge-spam" : "badge-ham"}`}>
+                            {pct.toFixed(0)}% {isSpam ? "Spam" : "Safe"}
+                          </span>
+                        </div>
+                        <div className="email-subject">{email.subject || "(No Subject)"}</div>
+                        <div className="email-snippet">{email.snippet || email.body || ""}</div>
+                        <div className="row-meter">
+                          <div
+                            className={`row-meter-fill ${isSpam ? "meter-spam" : "meter-ham"}`}
+                            style={{ width: `${Math.min(100, Math.max(3, pct))}%` }}
+                          />
+                        </div>
+                      </button>
+                    );
+                  })}
+
+                  {nextPageToken && !syncingAll && (
+                    <div className="load-more-wrap">
+                      <button
+                        className="btn btn-secondary"
+                        onClick={loadNextPage}
+                        disabled={loadingEmails}
+                      >
+                        {loadingEmails ? "Loading..." : "Load Next 25"}
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+            </aside>
+
+            <section className="inspector-pane">
+              <EmailInspector
+                email={selectedEmail}
+                analysisResult={selectedEmail ? analysisCache[selectedEmail.id] : null}
+                analyzing={Boolean(selectedEmail && analyzingId === selectedEmail.id)}
+                analysisError={analysisError}
+                onReanalyze={(em) => handleSelectEmail(em, true)}
+              />
+            </section>
+          </main>
+        )}
+      </div>
+
+      <TestEmailModal
+        isOpen={testModalOpen}
+        onClose={() => setTestModalOpen(false)}
+        onAnalyzeCustom={handleAnalyzeCustomEmail}
+      />
+    </div>
+  );
+}

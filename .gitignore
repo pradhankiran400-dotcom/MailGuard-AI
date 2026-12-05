@@ -1,0 +1,38 @@
+# Secrets & Environment Files (NEVER commit)
+.env
+.env.*
+!.env.example
+**/credentials.json
+**/token.json
+*client_secret*.json
+
+# Local Databases & MLflow Artifacts
+*.db
+*.sqlite
+*.sqlite3
+backend/app/mailguard.db
+backend/app/mlflow.db
+backend/app/mlartifacts/
+
+# Raw Datasets (trained model .pkl is kept for deployment)
+backend/app/ml/datasets/easy_ham_2/
+backend/app/ml/datasets/spam_2/
+backend/app/ml/datasets/*.tar.bz2
+
+# Python Virtual Environments & Caches
+venv/
+.venv/
+env/
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+
+# Frontend Dependencies & Build Output
+frontend/node_modules/
+frontend/dist/
+.vite/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
