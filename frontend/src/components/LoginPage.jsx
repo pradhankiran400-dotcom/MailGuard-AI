@@ -5,6 +5,7 @@ export default function LoginPage({
   backendOnline,
   authBanner,
   onDismissBanner,
+  onRetryConnection,
   onPasswordSuccess,
 }) {
   const [mode, setMode] = useState("login"); // "login" (existing user) | "register" (new user)
@@ -79,7 +80,12 @@ export default function LoginPage({
 
         {backendOnline === false && (
           <div className="banner banner-err">
-            <span>Backend offline — start FastAPI on port 8000 first.</span>
+            <span>Server is still waking up or unreachable.</span>
+            {onRetryConnection && (
+              <button className="btn-link" onClick={onRetryConnection}>
+                Retry
+              </button>
+            )}
           </div>
         )}
 

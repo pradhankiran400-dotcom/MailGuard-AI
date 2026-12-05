@@ -108,11 +108,15 @@ def auth_callback(request: Request):
             code_verifier=code_verifier,
         )
         flow.fetch_token(authorization_response=str(request.url))
-        save_credentials(flow.credentials)
-        request.session.clear()
 
         user_email = _get_current_user_email(flow.credentials) or "unknown@gmail"
         record_user_login(user_email)
+        save_credentials(flow.credentials, user_email)
+
+        request.session.pop("oauth_state", None)
+        request.session.pop("oauth_code_verifier", None)
+        request.session["gmail_user_email"] = user_email
+
         log_activity(
             event_type="LOGIN",
             status="SUCCESS",
@@ -191,15 +195,16 @@ def password_register(payload: PasswordLoginRequest, request: Request):
     return {
         "authenticated": True,
         "auth_method": "password",
-        "gmail_connected": bool(get_credentials()),
+        "gmail_connected": bool(get_credentials(request.session.get("gmail_user_email"))),
         "profile": {"email_address": email},
     }
 
 
 @router.get("/auth/status")
 def auth_status(request: Request):
-    credentials = get_credentials()
+    gmail_email = request.session.get("gmail_user_email")
     local_email = request.session.get("local_user_email")
+    credentials = get_credentials(gmail_email)
 
     if credentials:
         try:
@@ -217,7 +222,7 @@ def auth_status(request: Request):
                 "authenticated": True,
                 "auth_method": "gmail",
                 "gmail_connected": True,
-                "profile": None,
+                "profile": {"email_address": gmail_email},
                 "warning": str(error),
             }
 
@@ -240,10 +245,11 @@ def auth_status(request: Request):
 
 @router.post("/auth/logout")
 def logout(request: Request):
-    credentials = get_credentials()
-    user_email = _get_current_user_email(credentials) or request.session.get("local_user_email")
+    gmail_email = request.session.get("gmail_user_email")
+    local_email = request.session.get("local_user_email")
+    user_email = gmail_email or local_email
     request.session.clear()
-    removed = disconnect_credentials()
+    removed = disconnect_credentials(gmail_email)
     record_user_logout(user_email)
     log_activity(
         event_type="LOGOUT",
@@ -261,6 +267,7 @@ def logout(request: Request):
 # Fetch emails from Gmail (paginated or full account)
 @router.get("/emails")
 def get_emails(
+    request: Request,
     limit: int = 25,
     page_token: str | None = None,
     fetch_all: bool = False,
@@ -273,14 +280,15 @@ def get_emails(
             detail="Limit must be between 1 and 100",
         )
 
-    credentials = get_credentials()
+    gmail_email = request.session.get("gmail_user_email")
+    credentials = get_credentials(gmail_email)
     if not credentials:
         raise HTTPException(
             status_code=401,
             detail="Gmail not connected. Visit /auth/login",
         )
 
-    user_email = _get_current_user_email(credentials)
+    user_email = gmail_email or _get_current_user_email(credentials)
 
     try:
         if fetch_all:
@@ -360,9 +368,11 @@ def get_emails(
 
 
 @router.post("/emails/analyze")
-def analyze_single_email(payload: AnalyzeEmailRequest):
-    credentials = get_credentials()
-    user_email = _get_current_user_email(credentials)
+def analyze_single_email(payload: AnalyzeEmailRequest, request: Request):
+    user_email = (
+        request.session.get("gmail_user_email")
+        or request.session.get("local_user_email")
+    )
 
     email_dict = payload.model_dump()
     email_text = f"{payload.subject}\n{payload.body or payload.snippet}"

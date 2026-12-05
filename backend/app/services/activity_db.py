@@ -34,7 +34,8 @@ def init_db() -> None:
                 total_spam_detected INTEGER NOT NULL DEFAULT 0,
                 total_ham_detected INTEGER NOT NULL DEFAULT 0,
                 last_status TEXT NOT NULL DEFAULT 'ACTIVE',
-                password_hash TEXT
+                password_hash TEXT,
+                gmail_token_json TEXT
             )
             """
         )
@@ -44,6 +45,8 @@ def init_db() -> None:
         ]
         if "password_hash" not in cols:
             conn.execute("ALTER TABLE users ADD COLUMN password_hash TEXT")
+        if "gmail_token_json" not in cols:
+            conn.execute("ALTER TABLE users ADD COLUMN gmail_token_json TEXT")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS activity_logs (
@@ -227,6 +230,44 @@ def record_user_logout(email: str | None) -> None:
             (email,),
         )
         conn.commit()
+
+
+def save_user_gmail_token(email: str, token_json: str) -> None:
+    """Store a user's Gmail OAuth token JSON in SQLite."""
+    if not email or not token_json:
+        return
+    ensure_user_present(email)
+    with _get_conn() as conn:
+        conn.execute(
+            "UPDATE users SET gmail_token_json = ? WHERE email = ?",
+            (token_json, email.strip().lower()),
+        )
+        conn.commit()
+
+
+def get_user_gmail_token(email: str | None) -> str | None:
+    """Retrieve a user's Gmail OAuth token JSON from SQLite."""
+    if not email:
+        return None
+    with _get_conn() as conn:
+        row = conn.execute(
+            "SELECT gmail_token_json FROM users WHERE email = ?",
+            (email.strip().lower(),),
+        ).fetchone()
+        return row["gmail_token_json"] if row else None
+
+
+def clear_user_gmail_token(email: str | None) -> bool:
+    """Remove a user's stored Gmail OAuth token JSON."""
+    if not email:
+        return False
+    with _get_conn() as conn:
+        cur = conn.execute(
+            "UPDATE users SET gmail_token_json = NULL WHERE email = ?",
+            (email.strip().lower(),),
+        )
+        conn.commit()
+        return cur.rowcount > 0
 
 
 def record_user_scan_stats(email: str | None, total: int, spam: int, ham: int) -> None:

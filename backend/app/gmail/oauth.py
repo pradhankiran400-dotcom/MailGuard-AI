@@ -1,4 +1,3 @@
-
 import json
 import os
 
@@ -8,8 +7,12 @@ from google.auth.transport.requests import Request
 
 from app.config import (
     CLIENT_SECRET_FILE,
-    TOKEN_FILE,
-    SCOPES
+    SCOPES,
+)
+from app.services.activity_db import (
+    clear_user_gmail_token,
+    get_user_gmail_token,
+    save_user_gmail_token,
 )
 
 REDIRECT_URI = os.getenv("GOOGLE_REDIRECT_URI", "http://localhost:8000/auth/callback")
@@ -54,22 +57,20 @@ def create_oauth_flow(state=None, code_verifier=None):
     return flow
 
 
+def get_credentials(user_email: str | None = None):
+    """Load and refresh Gmail OAuth credentials strictly for the given session user."""
+    if not user_email:
+        return None
 
-def get_credentials():
+    token_json = get_user_gmail_token(user_email)
+    if not token_json:
+        return None
 
-    creds = None
-
-    if os.path.exists(TOKEN_FILE):
-
-        creds = Credentials.from_authorized_user_file(
-            TOKEN_FILE,
-            SCOPES
-        )
+    creds = Credentials.from_authorized_user_info(json.loads(token_json), SCOPES)
 
     if creds and creds.expired and creds.refresh_token:
-
         creds.refresh(Request())
-        save_credentials(creds)
+        save_credentials(creds, user_email)
 
     if creds and creds.valid:
         return creds
@@ -77,16 +78,11 @@ def get_credentials():
     return None
 
 
-def save_credentials(creds):
-
-    with open(TOKEN_FILE, "w") as token:
-
-        token.write(creds.to_json())
+def save_credentials(creds, user_email: str):
+    """Persist Gmail OAuth credentials for the specific user."""
+    save_user_gmail_token(user_email, creds.to_json())
 
 
-def disconnect_credentials():
-    """Remove stored OAuth token to disconnect the Gmail account."""
-    if os.path.exists(TOKEN_FILE):
-        os.remove(TOKEN_FILE)
-        return True
-    return False
+def disconnect_credentials(user_email: str | None = None) -> bool:
+    """Remove stored OAuth token for the specific user."""
+    return clear_user_gmail_token(user_email)

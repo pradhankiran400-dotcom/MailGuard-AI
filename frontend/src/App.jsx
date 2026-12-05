@@ -60,24 +60,36 @@ export default function App() {
 
   async function initStatus() {
     setAuthChecking(true);
-    try {
-      await checkHealth();
-      setBackendOnline(true);
-    } catch {
-      setBackendOnline(false);
-    }
+    setBackendOnline(null);
 
-    try {
-      const status = await getAuthStatus();
-      setAuth(status);
-      if (status.authenticated && status.gmail_connected) {
-        loadFirstPage();
+    let online = false;
+    for (let attempt = 0; attempt < 6; attempt++) {
+      try {
+        await checkHealth();
+        online = true;
+        break;
+      } catch {
+        if (attempt < 5) {
+          await new Promise((r) => setTimeout(r, 4000));
+        }
       }
-    } catch {
-      setAuth({ authenticated: false, profile: null });
-    } finally {
-      setAuthChecking(false);
     }
+    setBackendOnline(online);
+
+    if (online) {
+      try {
+        const status = await getAuthStatus();
+        setAuth(status);
+        if (status.authenticated && status.gmail_connected) {
+          loadFirstPage();
+        }
+      } catch {
+        setAuth({ authenticated: false, profile: null });
+      }
+    } else {
+      setAuth({ authenticated: false, profile: null });
+    }
+    setAuthChecking(false);
   }
 
   async function loadFirstPage() {
@@ -289,7 +301,7 @@ export default function App() {
     return (
       <div className="session-check-box">
         <div className="spinner" />
-        <span>Checking session...</span>
+        <span>Connecting to MailGuard server (may take up to 50s if waking up)...</span>
       </div>
     );
   }
@@ -300,6 +312,7 @@ export default function App() {
         backendOnline={backendOnline}
         authBanner={authBanner}
         onDismissBanner={() => setAuthBanner(null)}
+        onRetryConnection={initStatus}
         onPasswordSuccess={(data) => {
           setAuth(data);
           setAuthBanner({
