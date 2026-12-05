@@ -9,10 +9,11 @@ import {
   logoutGmail,
   setAuthToken,
 } from "./api.js";
-import ActivityLog from "./components/ActivityLog.jsx";
+import Dashboard from "./components/Dashboard.jsx";
 import EmailInspector from "./components/EmailInspector.jsx";
 import LoginPage from "./components/LoginPage.jsx";
 import SenderHistory from "./components/SenderHistory.jsx";
+import SettingsPanel from "./components/SettingsPanel.jsx";
 import TestEmailModal from "./components/TestEmailModal.jsx";
 
 export default function App() {
@@ -29,7 +30,17 @@ export default function App() {
   const [fetchError, setFetchError] = useState(null);
 
   const [includeSpamTrash, setIncludeSpamTrash] = useState(false);
-  const [activeSection, setActiveSection] = useState("ALL"); // ALL | SPAM | HAM | SUSPICIOUS | HISTORY | ACTIVITY
+  const [prefs, setPrefs] = useState(() => {
+    try {
+      const raw = localStorage.getItem("mailguard_prefs");
+      return raw
+        ? JSON.parse(raw)
+        : { accent: "google", density: "comfortable", defaultSection: "DASHBOARD", showSnippets: true };
+    } catch {
+      return { accent: "google", density: "comfortable", defaultSection: "DASHBOARD", showSnippets: true };
+    }
+  });
+  const [activeSection, setActiveSection] = useState(prefs.defaultSection || "DASHBOARD");
   const [localSearch, setLocalSearch] = useState("");
   const [senderFilter, setSenderFilter] = useState("");
   const [syncNotice, setSyncNotice] = useState(null);
@@ -48,17 +59,55 @@ export default function App() {
     }
   });
 
+  const userEmailKey = auth.profile?.email_address || "default";
+  const [profile, setProfile] = useState({ displayName: "", roleTitle: "", replySignature: "" });
+
   const stopSyncRef = useRef(false);
   const inspectorRef = useRef(null);
 
   useEffect(() => {
+    try {
+      const raw = localStorage.getItem(`mailguard_profile_${userEmailKey}`);
+      setProfile(raw ? JSON.parse(raw) : { displayName: "", roleTitle: "", replySignature: "" });
+    } catch {
+      setProfile({ displayName: "", roleTitle: "", replySignature: "" });
+    }
+  }, [userEmailKey]);
+
+  function handleSaveProfile(nextProfile) {
+    setProfile(nextProfile);
+    try {
+      localStorage.setItem(`mailguard_profile_${userEmailKey}`, JSON.stringify(nextProfile));
+    } catch {
+      // ignore
+    }
+  }
+
+  function handleSavePrefs(nextPrefs) {
+    setPrefs(nextPrefs);
+    try {
+      localStorage.setItem("mailguard_prefs", JSON.stringify(nextPrefs));
+    } catch {
+      // ignore
+    }
+  }
+
+  function handleResetCustomization() {
+    const defaults = { accent: "google", density: "comfortable", defaultSection: "DASHBOARD", showSnippets: true };
+    setTheme("dark");
+    handleSavePrefs(defaults);
+  }
+
+  useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
+    document.documentElement.setAttribute("data-accent", prefs.accent || "google");
+    document.documentElement.setAttribute("data-density", prefs.density || "comfortable");
     try {
       localStorage.setItem("mailguard_theme", theme);
     } catch {
       // ignore
     }
-  }, [theme]);
+  }, [theme, prefs.accent, prefs.density]);
 
   function toggleTheme() {
     setTheme((prev) => (prev === "dark" ? "light" : "dark"));
@@ -283,7 +332,7 @@ export default function App() {
       setSelectedEmailId(null);
       setAnalysisCache({});
       setSenderFilter("");
-      setActiveSection("ALL");
+      setActiveSection(prefs.defaultSection || "DASHBOARD");
       setAuthBanner({ type: "success", text: "Signed out." });
     } catch (err) {
       setFetchError(err.message);
@@ -374,15 +423,17 @@ export default function App() {
   }
 
   const sectionLabels = {
+    DASHBOARD: "Dashboard",
     ALL: "All Emails",
     SPAM: "Spam",
     HAM: "Non-Spam",
     SUSPICIOUS: "Suspicious Links",
     HISTORY: "Sender History",
-    ACTIVITY: "Users & Activity",
+    SETTINGS: "Settings",
   };
 
   const navItems = [
+    { id: "DASHBOARD", label: "Dashboard", count: null, tone: "tone-blue", dot: "dot-blue" },
     { id: "ALL", label: "All Emails", count: stats.total, tone: "tone-blue", dot: "dot-blue" },
     { id: "SPAM", label: "Spam", count: stats.spam, tone: "tone-red", dot: "dot-red" },
     { id: "HAM", label: "Non-Spam", count: stats.ham, tone: "tone-green", dot: "dot-green" },
@@ -479,11 +530,11 @@ export default function App() {
                   <span className={`nav-dot ${item.dot}`} />
                   {item.label}
                 </span>
-                <span className="sidebar-count">{item.count}</span>
+                {item.count !== null && <span className="sidebar-count">{item.count}</span>}
               </button>
             ))}
 
-            <span className="nav-section-label">Insights</span>
+            <span className="nav-section-label">Analytics &amp; Account</span>
             <button
               className={`sidebar-item ${
                 activeSection === "HISTORY" ? "sidebar-item-active" : ""
@@ -497,13 +548,13 @@ export default function App() {
             </button>
             <button
               className={`sidebar-item ${
-                activeSection === "ACTIVITY" ? "sidebar-item-active" : ""
+                activeSection === "SETTINGS" ? "sidebar-item-active" : ""
               }`}
-              onClick={() => selectSection("ACTIVITY")}
+              onClick={() => selectSection("SETTINGS")}
             >
               <span className="sidebar-item-label">
                 <span className="nav-dot dot-dark" />
-                Users &amp; Activity
+                Settings
               </span>
             </button>
           </nav>
@@ -533,10 +584,10 @@ export default function App() {
           </button>
           <div className="user-chip">
             <span className="user-chip-label">
-              Signed in ({auth.auth_method === "gmail" ? "Gmail" : "Password"})
+              {profile.roleTitle || (auth.auth_method === "gmail" ? "Gmail Account" : "Password Account")}
             </span>
             <span className="user-chip-email">
-              {auth.profile?.email_address || "Account"}
+              {profile.displayName || auth.profile?.email_address || "Account"}
             </span>
           </div>
           <button className="btn btn-ghost" onClick={handleLogout}>
@@ -563,15 +614,17 @@ export default function App() {
           </div>
 
           <div className="topbar-controls">
-            {activeSection !== "HISTORY" && activeSection !== "ACTIVITY" && (
-              <input
-                type="text"
-                className="input search-input"
-                placeholder="Search loaded emails..."
-                value={localSearch}
-                onChange={(e) => setLocalSearch(e.target.value)}
-              />
-            )}
+            {activeSection !== "DASHBOARD" &&
+              activeSection !== "HISTORY" &&
+              activeSection !== "SETTINGS" && (
+                <input
+                  type="text"
+                  className="input search-input"
+                  placeholder="Search loaded emails..."
+                  value={localSearch}
+                  onChange={(e) => setLocalSearch(e.target.value)}
+                />
+              )}
             <label className="checkbox-label">
               <input
                 type="checkbox"
@@ -615,7 +668,10 @@ export default function App() {
           </div>
         )}
 
-        {senderFilter && activeSection !== "HISTORY" && activeSection !== "ACTIVITY" && (
+        {senderFilter &&
+          activeSection !== "DASHBOARD" &&
+          activeSection !== "HISTORY" &&
+          activeSection !== "SETTINGS" && (
           <div className="banner banner-info">
             <span>
               Filtered by sender: <strong>{senderFilter}</strong>
@@ -638,8 +694,27 @@ export default function App() {
           </div>
         )}
 
-        {activeSection === "ACTIVITY" ? (
-          <ActivityLog />
+        {activeSection === "DASHBOARD" ? (
+          <Dashboard
+            emails={emails}
+            resultEstimate={resultEstimate}
+            gmailConnected={auth.gmail_connected}
+            onNavigate={selectSection}
+            onSelectEmail={handleSelectEmail}
+            onOpenTestModal={() => setTestModalOpen(true)}
+          />
+        ) : activeSection === "SETTINGS" ? (
+          <SettingsPanel
+            userEmail={auth.profile?.email_address}
+            authMethod={auth.auth_method}
+            theme={theme}
+            onSetTheme={setTheme}
+            prefs={prefs}
+            onSavePrefs={handleSavePrefs}
+            profile={profile}
+            onSaveProfile={handleSaveProfile}
+            onResetAll={handleResetCustomization}
+          />
         ) : activeSection === "HISTORY" ? (
           <SenderHistory emails={emails} onFilterBySender={handleFilterBySender} />
         ) : (
@@ -676,7 +751,9 @@ export default function App() {
                           </span>
                         </div>
                         <div className="email-subject">{email.subject || "(No Subject)"}</div>
-                        <div className="email-snippet">{email.snippet || email.body || ""}</div>
+                        {prefs.showSnippets !== false && (
+                          <div className="email-snippet">{email.snippet || email.body || ""}</div>
+                        )}
                         <div className="row-meter">
                           <div
                             className={`row-meter-fill ${isSpam ? "meter-spam" : "meter-ham"}`}
