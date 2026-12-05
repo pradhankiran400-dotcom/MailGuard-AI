@@ -40,3 +40,10 @@ class AnalyzeEmailRequest(BaseModel):
 class PasswordLoginRequest(BaseModel):
     email: str
     password: str
+
+
+class SendEmailRequest(BaseModel):
+    to: str
+    subject: str = ""
+    body: str = ""
+    thread_id: Optional[str] = None

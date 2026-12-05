@@ -17,8 +17,13 @@ from app.gmail.oauth import (
     get_credentials,
     save_credentials,
 )
+from app.gmail.sender import send_gmail_message
 from app.ml.predict import predict_spam
-from app.schemas.email_schemas import AnalyzeEmailRequest, PasswordLoginRequest
+from app.schemas.email_schemas import (
+    AnalyzeEmailRequest,
+    PasswordLoginRequest,
+    SendEmailRequest,
+)
 from app.services.activity_db import (
     authenticate_password_user,
     ensure_user_present,
@@ -445,6 +450,51 @@ def analyze_single_email(payload: AnalyzeEmailRequest, request: Request):
         "ai_source": ai_source,
         "ai_error": ai_error,
     }
+
+
+@router.post("/emails/send")
+def send_email_route(payload: SendEmailRequest, request: Request):
+    gmail_email, _ = _get_auth_context(request)
+    credentials = get_credentials(gmail_email)
+    if not credentials:
+        raise HTTPException(
+            status_code=401,
+            detail="Gmail not connected. Please Sign Out and Continue with Gmail to send emails.",
+        )
+
+    try:
+        sent = send_gmail_message(
+            credentials=credentials,
+            to_email=payload.to,
+            subject=payload.subject,
+            body=payload.body,
+            thread_id=payload.thread_id,
+        )
+        log_activity(
+            event_type="SEND_EMAIL",
+            status="SUCCESS",
+            user_email=gmail_email,
+            summary=f"Sent email to {payload.to} ({payload.subject[:50]})",
+            details=sent,
+        )
+        return {
+            "status": "sent",
+            "id": sent.get("id"),
+            "thread_id": sent.get("thread_id"),
+        }
+    except PermissionError as error:
+        raise HTTPException(status_code=403, detail=str(error))
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    except Exception as error:
+        log_activity(
+            event_type="ERROR",
+            status="ERROR",
+            user_email=gmail_email,
+            summary="Failed to send email via Gmail",
+            details=str(error),
+        )
+        raise HTTPException(status_code=500, detail=str(error))
 
 
 @router.get("/activity/logs")

@@ -28,9 +28,10 @@ SESSION_SECRET = os.getenv("SESSION_SECRET")
 # Frontend URL for CORS and OAuth callback redirects
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173")
 
-# Gmail permissions
+# Gmail permissions (read inbox + send replies/emails)
 SCOPES = [
-    "https://www.googleapis.com/auth/gmail.readonly"
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/gmail.send",
 ]
 
 if not SESSION_SECRET:

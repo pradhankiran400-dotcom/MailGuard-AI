@@ -9,6 +9,7 @@ import {
   logoutGmail,
   setAuthToken,
 } from "./api.js";
+import ComposeModal from "./components/ComposeModal.jsx";
 import Dashboard from "./components/Dashboard.jsx";
 import EmailInspector from "./components/EmailInspector.jsx";
 import LoginPage from "./components/LoginPage.jsx";
@@ -77,6 +78,7 @@ export default function App() {
   const [analyzingId, setAnalyzingId] = useState(null);
   const [analysisError, setAnalysisError] = useState(null);
   const [testModalOpen, setTestModalOpen] = useState(false);
+  const [composeModalOpen, setComposeModalOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [theme, setTheme] = useState(() => {
     try {
@@ -599,7 +601,17 @@ export default function App() {
         </div>
 
         <div className="sidebar-bottom">
-          {!auth.gmail_connected && (
+          {auth.gmail_connected ? (
+            <button
+              className="btn btn-primary"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setComposeModalOpen(true);
+              }}
+            >
+              Compose Email
+            </button>
+          ) : (
             <a className="btn btn-google" href={getLoginUrl()}>
               Connect Gmail
             </a>
@@ -778,6 +790,17 @@ export default function App() {
                     const isSelected = email.id === selectedEmailId;
                     const pct = email.spam_percentage ?? 0;
                     const isSpam = email.spam_prediction === "SPAM";
+                    const rawTs = email.timestamp || email.date;
+                    const parsedTs = rawTs ? new Date(rawTs) : null;
+                    const timeLabel =
+                      parsedTs && !Number.isNaN(parsedTs.getTime())
+                        ? parsedTs.toLocaleString(undefined, {
+                            month: "short",
+                            day: "numeric",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })
+                        : "";
                     return (
                       <button
                         key={email.id}
@@ -791,6 +814,7 @@ export default function App() {
                           </span>
                         </div>
                         <div className="email-subject">{email.subject || "(No Subject)"}</div>
+                        {timeLabel && <div className="email-time">{timeLabel}</div>}
                         {prefs.showSnippets !== false && (
                           <div className="email-snippet">{email.snippet || email.body || ""}</div>
                         )}
@@ -826,6 +850,8 @@ export default function App() {
                 analyzing={Boolean(selectedEmail && analyzingId === selectedEmail.id)}
                 analysisError={analysisError}
                 onReanalyze={(em) => handleSelectEmail(em, true)}
+                gmailConnected={auth.gmail_connected}
+                replySignature={profile.replySignature}
               />
             </section>
           </main>
@@ -836,6 +862,12 @@ export default function App() {
         isOpen={testModalOpen}
         onClose={() => setTestModalOpen(false)}
         onAnalyzeCustom={handleAnalyzeCustomEmail}
+      />
+
+      <ComposeModal
+        isOpen={composeModalOpen}
+        onClose={() => setComposeModalOpen(false)}
+        defaultSignature={profile.replySignature}
       />
     </div>
   );

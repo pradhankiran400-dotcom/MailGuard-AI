@@ -1,4 +1,19 @@
 import React, { useEffect, useState } from "react";
+import { sendEmail } from "../api.js";
+
+function formatTimestamp(email) {
+  const raw = email?.timestamp || email?.date;
+  if (!raw) return "";
+  const dt = new Date(raw);
+  if (Number.isNaN(dt.getTime())) return email?.date || "";
+  return dt.toLocaleString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
 
 export default function EmailInspector({
   email,
@@ -6,10 +21,14 @@ export default function EmailInspector({
   analyzing,
   analysisError,
   onReanalyze,
+  gmailConnected = false,
+  replySignature = "",
 }) {
   const [replySubject, setReplySubject] = useState("");
   const [replyBody, setReplyBody] = useState("");
   const [copied, setCopied] = useState(false);
+  const [sendingReply, setSendingReply] = useState(false);
+  const [sendStatus, setSendStatus] = useState(null);
   const [showRawBody, setShowRawBody] = useState(false);
 
   const ai = analysisResult?.ai_analysis || null;
@@ -18,13 +37,19 @@ export default function EmailInspector({
   useEffect(() => {
     if (ai) {
       setReplySubject(ai.suggested_reply_subject || "");
-      setReplyBody(ai.suggested_reply_body || "");
+      const baseBody = ai.suggested_reply_body || "";
+      if (baseBody && replySignature && !baseBody.includes(replySignature)) {
+        setReplyBody(`${baseBody}\n\n${replySignature}`);
+      } else {
+        setReplyBody(baseBody);
+      }
     } else {
       setReplySubject("");
       setReplyBody("");
     }
     setCopied(false);
-  }, [email?.id, ai?.suggested_reply_subject, ai?.suggested_reply_body]);
+    setSendStatus(null);
+  }, [email?.id, ai?.suggested_reply_subject, ai?.suggested_reply_body, replySignature]);
 
   if (!email) {
     return (
@@ -77,6 +102,27 @@ export default function EmailInspector({
     replySubject
   )}&body=${encodeURIComponent(replyBody)}`;
 
+  const formattedTime = formatTimestamp(email);
+
+  async function handleSendReply() {
+    if (!mailtoRecipient || !replyBody.trim()) return;
+    setSendingReply(true);
+    setSendStatus(null);
+    try {
+      await sendEmail({
+        to: mailtoRecipient,
+        subject: replySubject || `Re: ${email.subject || ""}`,
+        body: replyBody,
+        threadId: email.thread_id || null,
+      });
+      setSendStatus({ type: "ok", text: `Reply sent to ${mailtoRecipient}` });
+    } catch (err) {
+      setSendStatus({ type: "err", text: err.message });
+    } finally {
+      setSendingReply(false);
+    }
+  }
+
   return (
     <div className="inspector">
       <div className="inspector-header">
@@ -86,9 +132,9 @@ export default function EmailInspector({
             <span>
               <strong>Sender:</strong> {email.sender || "Unknown"}
             </span>
-            {email.date && (
+            {formattedTime && (
               <span>
-                <strong>Received:</strong> {email.date}
+                <strong>Time:</strong> {formattedTime}
               </span>
             )}
           </div>
@@ -250,8 +296,27 @@ export default function EmailInspector({
                       onChange={(e) => setReplyBody(e.target.value)}
                     />
                   </label>
+                  {sendStatus && (
+                    <div
+                      className={`banner ${
+                        sendStatus.type === "ok" ? "banner-ok" : "banner-err"
+                      }`}
+                    >
+                      {sendStatus.text}
+                    </div>
+                  )}
                   <div className="reply-actions">
-                    <button className="btn btn-primary" onClick={handleCopyReply}>
+                    {gmailConnected && (
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        onClick={handleSendReply}
+                        disabled={sendingReply || !replyBody.trim()}
+                      >
+                        {sendingReply ? "Sending..." : "Send Reply via Gmail"}
+                      </button>
+                    )}
+                    <button className="btn btn-secondary" onClick={handleCopyReply}>
                       {copied ? "Copied to Clipboard" : "Copy Reply Draft"}
                     </button>
                     <a className="btn btn-secondary" href={mailtoHref}>

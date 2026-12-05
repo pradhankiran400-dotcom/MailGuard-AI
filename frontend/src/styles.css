@@ -629,6 +629,11 @@ body {
   text-overflow: ellipsis;
 }
 
+.email-time {
+  font-size: 11px;
+  color: var(--muted);
+}
+
 .row-meter {
   height: 3px;
   background: var(--surface-subtle);

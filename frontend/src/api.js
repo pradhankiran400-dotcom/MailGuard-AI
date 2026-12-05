@@ -119,3 +119,15 @@ export function fetchActivityLogs({ limit = 100, eventType = "ALL" } = {}) {
   return requestJson(`/activity/logs?${params.toString()}`);
 }
 
+export function sendEmail({ to, subject, body, threadId = null }) {
+  return requestJson("/emails/send", {
+    method: "POST",
+    body: JSON.stringify({
+      to,
+      subject,
+      body,
+      thread_id: threadId,
+    }),
+  });
+}
+
